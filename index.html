@@ -3,54 +3,315 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>カウンター</title>
+  <title>リマインダー</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-180.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="カウンター">
+  <meta name="apple-mobile-web-app-title" content="リマインダー">
   <meta name="theme-color" content="#0a84ff">
   <style>
+    :root {
+      --bg: #f2f2f7;
+      --card: #ffffff;
+      --text: #1c1c1e;
+      --sub: #8e8e93;
+      --line: #e5e5ea;
+      --accent: #0a84ff;
+      --danger: #ff3b30;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #000000;
+        --card: #1c1c1e;
+        --text: #f2f2f7;
+        --sub: #8e8e93;
+        --line: #38383a;
+      }
+    }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 24px;
-      font-family: -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "Hiragino Sans", sans-serif;
       padding: env(safe-area-inset-top) env(safe-area-inset-right)
                env(safe-area-inset-bottom) env(safe-area-inset-left);
     }
-    #count { font-size: 80px; margin: 0; }
-    button {
-      font-size: 24px;
-      padding: 16px 40px;
-      border: none;
+    main { max-width: 560px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 28px; margin: 8px 0 16px; }
+    .card {
+      background: var(--card);
       border-radius: 14px;
-      background: #0a84ff;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    input[type="text"], input[type="datetime-local"] {
+      width: 100%;
+      font-size: 17px;
+      padding: 12px;
+      margin-bottom: 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--text);
+    }
+    button {
+      font-size: 17px;
+      border: none;
+      border-radius: 10px;
+      padding: 12px 16px;
+      background: var(--accent);
       color: #fff;
     }
     button:active { opacity: 0.7; }
+    button.full { width: 100%; }
+    button.ghost { background: transparent; color: var(--accent); padding: 8px 0; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    li:last-child { border-bottom: none; }
+    li input[type="checkbox"] { width: 24px; height: 24px; flex-shrink: 0; }
+    .body { flex: 1; min-width: 0; }
+    .title { font-size: 17px; word-break: break-word; }
+    .time { font-size: 13px; color: var(--sub); margin-top: 2px; }
+    li.done .title { text-decoration: line-through; color: var(--sub); }
+    li.overdue .time { color: var(--danger); }
+    .del {
+      background: transparent;
+      color: var(--danger);
+      padding: 8px;
+      font-size: 15px;
+    }
+    .empty { color: var(--sub); text-align: center; padding: 20px 0; }
+    .note { font-size: 13px; color: var(--sub); margin: 8px 0 0; line-height: 1.5; }
+    #toast {
+      position: fixed;
+      left: 12px; right: 12px;
+      top: calc(env(safe-area-inset-top) + 8px);
+      background: var(--accent);
+      color: #fff;
+      border-radius: 14px;
+      padding: 14px 16px;
+      font-size: 16px;
+      display: none;
+      z-index: 10;
+    }
   </style>
 </head>
 <body>
-  <h1 id="count">0</h1>
-  <button id="btn">増やす</button>
+  <div id="toast"></div>
+  <main>
+    <h1>リマインダー</h1>
+
+    <div class="card">
+      <input type="text" id="text" placeholder="やること(例:薬を飲む)" maxlength="100">
+      <input type="datetime-local" id="when">
+      <button class="full" id="add">追加</button>
+    </div>
+
+    <div class="card">
+      <ul id="list"></ul>
+    </div>
+
+    <div class="card">
+      <button class="ghost" id="perm">通知を許可する</button>
+      <p class="note" id="permNote"></p>
+    </div>
+  </main>
 
   <script>
-    let n = Number(localStorage.getItem("n") || 0);
-    const el = document.getElementById("count");
-    el.textContent = n;
+    const KEY = "reminders";
+    const $ = (id) => document.getElementById(id);
 
-    document.getElementById("btn").addEventListener("click", () => {
-      n++;
-      el.textContent = n;
-      localStorage.setItem("n", n);
+    // ---------- データの読み書き ----------
+    function load() {
+      try { return JSON.parse(localStorage.getItem(KEY) || "[]"); }
+      catch (e) { return []; }
+    }
+    function save(items) {
+      try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {}
+    }
+
+    // ---------- 日付の補助 ----------
+    function toLocalInput(d) {
+      const p = (n) => String(n).padStart(2, "0");
+      return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) +
+             "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+    }
+    function formatTime(ts) {
+      const d = new Date(ts);
+      const w = ["日", "月", "火", "水", "木", "金", "土"][d.getDay()];
+      const p = (n) => String(n).padStart(2, "0");
+      return (d.getMonth() + 1) + "/" + d.getDate() + "(" + w + ") " +
+             p(d.getHours()) + ":" + p(d.getMinutes());
+    }
+    function setDefaultTime() {
+      const d = new Date(Date.now() + 60 * 60 * 1000);
+      d.setMinutes(0, 0, 0);
+      $("when").value = toLocalInput(d);
+    }
+
+    // ---------- 画面の描画 ----------
+    function render() {
+      const items = load().sort((a, b) => a.time - b.time);
+      const ul = $("list");
+      ul.innerHTML = "";
+
+      if (items.length === 0) {
+        const p = document.createElement("div");
+        p.className = "empty";
+        p.textContent = "リマインダーはまだありません";
+        ul.appendChild(p);
+        return;
+      }
+
+      const now = Date.now();
+      items.forEach((r) => {
+        const li = document.createElement("li");
+        if (r.done) li.classList.add("done");
+        if (!r.done && r.time <= now) li.classList.add("overdue");
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = r.done;
+        cb.addEventListener("change", () => toggle(r.id));
+
+        const body = document.createElement("div");
+        body.className = "body";
+        const title = document.createElement("div");
+        title.className = "title";
+        title.textContent = r.text;
+        const time = document.createElement("div");
+        time.className = "time";
+        time.textContent = formatTime(r.time);
+        body.append(title, time);
+
+        const del = document.createElement("button");
+        del.className = "del";
+        del.textContent = "削除";
+        del.addEventListener("click", () => remove(r.id));
+
+        li.append(cb, body, del);
+        ul.appendChild(li);
+      });
+    }
+
+    // ---------- 操作 ----------
+    function addReminder() {
+      const text = $("text").value.trim();
+      const when = $("when").value;
+      if (!text) { $("text").focus(); return; }
+      if (!when) { $("when").focus(); return; }
+
+      const items = load();
+      items.push({
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        text: text,
+        time: new Date(when).getTime(),
+        done: false,
+        notified: false
+      });
+      save(items);
+      $("text").value = "";
+      setDefaultTime();
+      render();
+    }
+    function toggle(id) {
+      const items = load();
+      const r = items.find((x) => x.id === id);
+      if (r) r.done = !r.done;
+      save(items);
+      render();
+    }
+    function remove(id) {
+      save(load().filter((x) => x.id !== id));
+      render();
+    }
+
+    // ---------- 通知 ----------
+    let toastTimer;
+    function showToast(msg) {
+      const t = $("toast");
+      t.textContent = "⏰ " + msg;
+      t.style.display = "block";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { t.style.display = "none"; }, 8000);
+    }
+    $("toast").addEventListener("click", () => { $("toast").style.display = "none"; });
+
+    function notify(r) {
+      showToast(r.text);
+      if ("Notification" in window && Notification.permission === "granted" &&
+          "serviceWorker" in navigator) {
+        navigator.serviceWorker.ready.then((reg) => {
+          reg.showNotification("リマインダー", { body: r.text, tag: r.id });
+        }).catch(() => {});
+      }
+    }
+
+    function checkDue() {
+      const items = load();
+      const now = Date.now();
+      let changed = false;
+      items.forEach((r) => {
+        if (!r.done && !r.notified && r.time <= now) {
+          r.notified = true;
+          changed = true;
+          notify(r);
+        }
+      });
+      if (changed) save(items);
+      render();
+    }
+
+    function isStandalone() {
+      return window.navigator.standalone === true ||
+             window.matchMedia("(display-mode: standalone)").matches;
+    }
+    function updatePermUI() {
+      const note = $("permNote");
+      const btn = $("perm");
+      if (!("Notification" in window)) {
+        btn.style.display = "none";
+        note.textContent = isStandalone()
+          ? "この環境では通知を使えません。時間になったらアプリを開くと画面上でお知らせします。"
+          : "通知を使うには、Safariの共有ボタンから「ホーム画面に追加」して、ホーム画面のアイコンから開いてください。";
+        return;
+      }
+      if (Notification.permission === "granted") {
+        btn.style.display = "none";
+        note.textContent = "通知は許可されています。ただし、アプリを開いている間だけ時間をチェックします。";
+      } else if (Notification.permission === "denied") {
+        btn.style.display = "none";
+        note.textContent = "通知がブロックされています。iPhoneの「設定」アプリから、このアプリの通知を許可してください。";
+      } else {
+        note.textContent = "アプリを開いている間だけ時間をチェックします。閉じている間は通知されません。";
+      }
+    }
+    $("perm").addEventListener("click", async () => {
+      try { await Notification.requestPermission(); } catch (e) {}
+      updatePermUI();
     });
 
+    // ---------- 起動 ----------
+    $("add").addEventListener("click", addReminder);
+    $("text").addEventListener("keydown", (e) => { if (e.key === "Enter") addReminder(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkDue();
+    });
+
+    setDefaultTime();
+    updatePermUI();
+    checkDue();
+    setInterval(checkDue, 15000);
+
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js");
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
   </script>
 </body>
