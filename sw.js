@@ -1,4 +1,4 @@
-const CACHE = "reminder-v1";
+const CACHE = "reminder-v2";
 const FILES = ["./", "./index.html", "./manifest.json"];
 
 self.addEventListener("install", (e) => {
